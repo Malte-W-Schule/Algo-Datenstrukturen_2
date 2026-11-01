@@ -1,4 +1,4 @@
-mod tmp;
+
 
 // ==========================================
 // --- IMPORTS
@@ -18,7 +18,8 @@ use std::ops::{Deref, DerefMut};
 pub trait BitVector {
     fn set(&mut self, global_index: usize, value: bool);
 
-    fn flip(&mut self, global_index: usize);
+    fn insert(&mut self,global_index: usize, value: bool);
+    fn flip(&mut self, global_index: usize)->bool;
     fn access(&self, idx: usize) -> Option<bool>;
     fn select(&self, rank: usize, value: bool) -> Option<usize>;
     fn rank(&self, global_index: usize, value: bool) -> Option<usize>;
@@ -74,6 +75,36 @@ impl<const N:usize> BitVector for BlockList<N> {
         let bit_idx = global_index % N;
         self.blocks[block_idx][bit_idx] = value;
     }
+
+    fn insert(&mut self, global_index: usize, value: bool) {
+        if global_index > self.len() {
+            return;
+        }
+
+        // 1. Einen leeren Block am Ende anhängen, um den Überlauf aufzufangen
+        self.add_empty_block();
+
+        let block_idx = global_index / N;
+        let bit_idx = global_index % N;
+
+        // 2. Das Bit merken, das aus dem Zielblock herausfällt (letzter Index ist N - 1)
+        let mut carry = self.blocks[block_idx][N - 1];
+
+        // Im Zielblock: Alles ab bit_idx um 1 nach rechts schieben und neuen Wert setzen
+        self.blocks[block_idx].copy_within(bit_idx..N - 1, bit_idx + 1);
+        self.blocks[block_idx][bit_idx] = value;
+
+        // 3. Durch alle nachfolgenden Blöcke wandern und den Überlauf durchreichen
+        for b in (block_idx + 1)..self.blocks.len() {
+            let next_carry = self.blocks[b][N - 1];
+            // Ganzen Block um 1 nach rechts schieben
+            self.blocks[b].copy_within(0..N - 1, 1);
+            // Das herausgefallene Bit des vorherigen Blocks vorne einsetzen
+            self.blocks[b][0] = carry;
+            carry = next_carry;
+        }
+    }
+
 
     fn flip(&mut self, global_index: usize)->bool {
         if let Some(value) = self.access(global_index) {
@@ -198,7 +229,7 @@ impl<const N:usize> BlockListExtended<N> {
 
     pub fn add_empty_block(&mut self) {
         self.base.add_empty_block();
-            self.index_block();
+        self.index_block();
     }
 
     pub fn add_random_block(&mut self, rng: &mut StdRng, p: f64) {
@@ -233,8 +264,12 @@ impl<const N: usize> BitVector for BlockListExtended<N> {
         }
     }
 
-    fn flip(&mut self, global_index: usize) {
-        self.base.flip(global_index);
+    fn insert(&mut self, global_index: usize, value: bool) {
+        self.base.insert(global_index, value);
+    }
+
+    fn flip(&mut self, global_index: usize)->bool {
+        self.base.flip(global_index)
     }
 
     fn access(&self, global_index: usize) -> Option<bool> {
@@ -426,6 +461,20 @@ fn run_benchmark<T: BitVector>(
         set_samples.sort_unstable();
         let median_cycles_set = set_samples[SAMPLES / 2] as f64 / wiederholungen as f64;
         writeln!(file, "{},{:.2},set", idx, median_cycles_set)?;
+
+        // --- 5. access() ---
+        let mut access_samples = [0u64; SAMPLES];
+        for sample in access_samples.iter_mut() {
+            let start = get_cycles();
+            for _ in 0..wiederholungen {
+                black_box(liste.insert(black_box(idx),black_box(true)));
+            }
+            *sample = get_cycles().saturating_sub(start);
+        }
+        access_samples.sort_unstable();
+        let median_cycles_access = access_samples[SAMPLES / 2] as f64 / wiederholungen as f64;
+        writeln!(file, "{},{:.2},insert", idx, median_cycles_access)?;
+
     }
 
     println!("-> Fertig! Gespeichert in '{}'.", filename);
@@ -444,8 +493,8 @@ fn main() -> std::io::Result<()> {
     let mut rng = StdRng::seed_from_u64(41);
     const BLOCKSIZE: usize = 32;
     let anzahl_bloecke = 5_000;
-    let schrittweite = 1000;
-    let wiederholungen = 500;
+    let schrittweite = 2000;
+    let wiederholungen = 200;
 
     // =======================================
     // --- different list types ---
