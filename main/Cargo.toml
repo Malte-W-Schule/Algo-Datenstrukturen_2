@@ -6,3 +6,5 @@ edition = "2024"
 [dependencies]
 rand = "0.8.5"
 core_affinity = "0.8"
+log = "0.4.35"
+eframe = "0.27"
